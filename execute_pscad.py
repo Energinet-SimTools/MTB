@@ -21,6 +21,8 @@ def print(*args): #type: ignore
         LOG_FILE.write(outputString)
         LOG_FILE.flush()
 
+        
+
 if __name__ == '__main__':
     print('Python', sys.version)
     #Ensure right working directory
