@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Union, Tuple, List, Optional
 import pandas as pd
 import sim_interface as si
-from math import isnan, sqrt
+from math import isfinite, isnan, sqrt
 from warnings import warn
 
 FAULT_TYPES = { 
@@ -90,6 +90,58 @@ class PlantSettings:
             self.Pn_unitD_gen = float(inputs['Pn Unit D (Generation)'])
             self.Pavail_unitD = float(inputs['Default P available or SoC Unit D'])
             self.Pn_unitD_con = float(inputs['Pn Unit D (Consumption)'])
+
+        if self.Casegroup == 'BESS':
+            self.PnC = float(inputs['PnC'])
+            if not isfinite(self.Pn) or self.Pn <= 0:
+                raise ValueError('Pn must be positive for BESS cases')
+            if not isfinite(self.PnC) or self.PnC >= 0:
+                raise ValueError('PnC must be negative for BESS cases')
+
+
+def _normalize_bess_pref_waveform(
+    initial_pref: float,
+    events: List[Tuple[str, float, Union[float, str], Union[float, str]]],
+    plant_settings: PlantSettings,
+) -> Tuple[float, List[Tuple[str, float, Union[float, str], Union[float, str]]]]:
+    if plant_settings.Casegroup != 'BESS':
+        return initial_pref, events
+
+    consumption_scale = abs(plant_settings.PnC) / plant_settings.Pn
+
+    def normalize(value: float, gradient: float) -> Tuple[float, float]:
+        scale = consumption_scale if value < 0 or (value == 0 and gradient < 0) else 1.0
+        return value * scale, gradient * scale
+
+    normalized_initial, _ = normalize(initial_pref, 0.0)
+    normalized_events = []
+    previous_time = 0.0
+    previous_pref = initial_pref
+    previous_gradient = 0.0
+
+    for event_type, event_time, x1, x2 in events:
+        if event_type != 'Pref':
+            normalized_events.append((event_type, event_time, x1, x2))
+            continue
+
+        assert isinstance(x1, float), f'X1 should be a numeric Pref setpoint, not "{x1}"'
+        assert isinstance(x2, float), f'X2 should be a numeric Pref gradient, not "{x2}"'
+
+        # Split ramps at zero so generation and consumption use their respective power bases.
+        if previous_pref * previous_gradient < 0:
+            crossing_time = previous_time - previous_pref / previous_gradient
+            if previous_time < crossing_time < event_time:
+                _, crossing_gradient = normalize(0.0, previous_gradient)
+                normalized_events.append(('Pref', crossing_time, 0.0, crossing_gradient))
+
+        normalized_x1, normalized_x2 = normalize(x1, x2)
+        normalized_events.append((event_type, event_time, normalized_x1, normalized_x2))
+        previous_time = event_time
+        previous_pref = x1
+        previous_gradient = x2
+
+    return normalized_initial, normalized_events
+
 
 class Case:
     def __init__(self, plantSettings: PlantSettings, case: 'pd.Series[Union[str, int, float, bool]]') -> None:
@@ -504,6 +556,7 @@ def setup(casesheetPath : str, pscad : bool, pfEncapsulation : Optional[si.PFint
         mtb_t_x0_ohm[case.rank] = plantSettings.X0
         
         # Standard plant references and outputs default setup 
+        prefEvents = case.Events
         if plantSettings.Casegroup == 'Co-located':
             # Keep generic channels initialized for PF/PSCAD interfaces.
             # Proper co-located aggregation logic is still pending.
@@ -515,7 +568,10 @@ def setup(casesheetPath : str, pscad : bool, pfEncapsulation : Optional[si.PFint
             else:
                 mtb_s_pavail_pu[case.rank] = float(case.Pavail0)
             
-            mtb_s_pref_pu[case.rank] = case.P0
+            initialPref, prefEvents = _normalize_bess_pref_waveform(
+                case.P0, case.Events, plantSettings
+            )
+            mtb_s_pref_pu[case.rank] = initialPref
         
         # Set Qmode
         if case.Qmode.lower() == 'default':
@@ -578,14 +634,14 @@ def setup(casesheetPath : str, pscad : bool, pfEncapsulation : Optional[si.PFint
         ldf_t_refOOS[case.rank] = 0
 
         # Parse events # TO DO: Add assertion checks on eventType, eventX1 and eventX2 values for co-location.
-        for event in case.Events:
+        for event in prefEvents:
             eventType = event[0]
             eventTime = event[1]
             eventX1 = event[2]
             eventX2 = event[3]
 
             if eventType == 'Pref':
-                assert isinstance(eventX1, float), f'X1 should be the new Pref setpoint in pu based on Pn, and not "{eventX1}"'
+                assert isinstance(eventX1, float), f'X1 should be the new Pref setpoint in pu based on Pn, or PnC for BESS consumption, and not "{eventX1}"'
                 assert isinstance(eventX2, float), f'X2 should be the gradient in 1/s of the new Pref setpoint change, and not "{eventX2}"'
                 mtb_s_pref_pu[case.rank].add(eventTime, eventX1, eventX2)
 

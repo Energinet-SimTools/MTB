@@ -2,7 +2,7 @@
 
 **MTB** (**M**odel **T**est **B**ench) automates grid compliance simulation studies in both [DIgSILENT PowerFactory](https://www.digsilent.de/en/powerfactory.html) and [PSCAD](https://www.pscad.com/), with external plotting and comparison of RMS and EMT results.
 
-MTB is intended to help facility owners and model providers evaluate simulation model behaviour in the context of Danish grid-code requirements and Energinet simulation model requirements. It includes predefined case sets for RfG, DCC, unit testing, co-located generation/demand cases, and custom user-defined studies.
+MTB is intended to help facility owners and model providers evaluate simulation model behaviour in the context of Danish grid-code requirements and Energinet simulation model requirements. It includes case sets for RfG, DCC, unit testing, co-located generation/demand, and custom studies.
 
 ## MTB Workflow
 
