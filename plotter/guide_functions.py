@@ -34,6 +34,14 @@ def hasSignals(guideData, signals, guideName):
     return True
 
 
+def bessMinimumPower(settingsDict):
+    Pn = float(settingsDict['Pn'])
+    PnC = float(settingsDict['PnC'])
+    if not np.isfinite(Pn) or Pn <= 0 or not np.isfinite(PnC) or PnC >= 0:
+        raise ValueError('BESS guide requires positive Pn and negative PnC')
+    return PnC / Pn
+
+
 def findEvents(caseDf, eventType):
     '''
     Returns a list of dicts with 'name', 'time', 'X1' and 'X2' for all 'Event N' columns in the case with the given event type,
@@ -145,7 +153,7 @@ def genGuideResults(result, resultData, settingsDict, caseDf):
         Qmode = caseDf['Initial Settings']['Qmode'].item()                       # Get the Q control mode from the caseDf DataFrame for easier reference
         
         # Active Power Ramping cases
-        if ('P_step' in CaseName or 'PQ/Pn' in CaseName) and not 'Pavail' in CaseName:
+        if ('P_step' in CaseName or 'BESS_Pref_step' in CaseName or 'PQ/Pn' in CaseName) and not 'Pavail' in CaseName:
             prefEvents = findEvents(caseDf, 'Pref')
             if len(prefEvents) != 1:
                 print(f"Warning: Guide 'P step' skipped - expected exactly one 'Pref' event, found {len(prefEvents)}")
@@ -154,6 +162,8 @@ def genGuideResults(result, resultData, settingsDict, caseDf):
             else:
                 Tstep = prefEvents[0]['time']
                 Pstep = prefEvents[0]['X1']
+                if settingsDict.get('Casegroup') == 'BESS' and Pstep < 0:
+                    Pstep *= -bessMinimumPower(settingsDict)
 
                 guideData['P_pu_PoC_Ramp'] = pd.Series([guidePramp(Pref=P0, Pn=Pn, Tstep=Tstep, Pstep=Pstep, t=t) for t in guideData.time])
 
@@ -174,6 +184,7 @@ def genGuideResults(result, resultData, settingsDict, caseDf):
                 s_fsm = settingsDict['FSM droop']                                       # FSM droop in [%]
                 db = settingsDict['FSM deadband']                                       # FSM deadband in [Hz]
                 FSM = caseDf['Initial Settings']['Pmode'].item() == 'LFSM+FSM'          # FSM mode enabled
+                Pmin = bessMinimumPower(settingsDict) if settingsDict.get('Casegroup') == 'BESS' else 0.0
                 Td = 0.2                                                                # Delay time [s]
 
                 guideData['f_hz_Td'] = guideDelay(guideData['MTB\\pll_f_hz'], Td, Ts)   # Delayed the 'pll_f_hz' signal                       
@@ -185,13 +196,13 @@ def genGuideResults(result, resultData, settingsDict, caseDf):
                     pref = guideData['MTB\\mtb_s_pref_pu'].to_numpy()
                     fTdLpf = guideData['f_hz_Td_Lpf'].to_numpy()
                     pavail = guideData['MTB\\mtb_s_pavail_pu'].to_numpy()
-                    guideData['P_pu_LFSM_FFR'] = [guideLFSM(Pref=pref[k], f=fTdLpf[k], Pavail=pavail[k], DK=DK, FSM=FSM, s_fsm=s_fsm, db=db) for k in range(len(guideData))]
+                    guideData['P_pu_LFSM_FFR'] = [guideLFSM(Pref=pref[k], f=fTdLpf[k], Pavail=pavail[k], DK=DK, FSM=FSM, s_fsm=s_fsm, db=db, Pmin=Pmin) for k in range(len(guideData))]
                                 
                     guideFigs.append('Ppoc')
                     guideSignals.append('P_pu_LFSM_FFR')                                   
             
                 guideData['P_pu_LFSM_Ramp'] = guideData['MTB\\mtb_s_pref_pu'].clip(upper=guideData['MTB\\mtb_s_pavail_pu']) # Create the active power reference signal clipped to the available power to 'populate' below
-                guideData['P_pu_LFSM_Ramp'] = guideLFSMRamp(Pref=guideData['P_pu_LFSM_Ramp'], Pn=Pn, Pavail=guideData['MTB\\mtb_s_pavail_pu'], Ts=Ts, f=guideData['MTB\\pll_f_hz'], fTdLpf=guideData['f_hz_Td_Lpf'], P=guideData['P_pu_LFSM_Ramp'], DK=DK, FSM=FSM, s_fsm=s_fsm, db=db)
+                guideData['P_pu_LFSM_Ramp'] = guideLFSMRamp(Pref=guideData['P_pu_LFSM_Ramp'], Pn=Pn, Pavail=guideData['MTB\\mtb_s_pavail_pu'], Ts=Ts, f=guideData['MTB\\pll_f_hz'], fTdLpf=guideData['f_hz_Td_Lpf'], P=guideData['P_pu_LFSM_Ramp'], DK=DK, FSM=FSM, s_fsm=s_fsm, db=db, Pmin=Pmin)
                 guideFigs.append('Ppoc')
                 guideSignals.append('P_pu_LFSM_Ramp')                                            
 
@@ -268,7 +279,8 @@ def genGuideResults(result, resultData, settingsDict, caseDf):
                     qQUInst[k] = Qref0
                     continue
 
-                if uposLpf[k] > vposFrtLimit:  # No FRT
+                # Ignore sub-0.01% numerical deviations at the FRT boundary.
+                if uposLpf[k] >= vposFrtLimit - 1e-4:
                     Qnow = guideQU(
                         Uref=qref[k],
                         Upos=uposLpf[k],
@@ -494,7 +506,7 @@ def guidePramp2(Pref, Pn, Pavail, Ts, P):
     else:
         return P_array
 
-def guideLFSMRamp(Pref, Pn, Pavail, Ts, f, fTdLpf, P, DK, FSM, s_fsm, db):
+def guideLFSMRamp(Pref, Pn, Pavail, Ts, f, fTdLpf, P, DK, FSM, s_fsm, db, Pmin=0.0):
     '''
     This function ensures that the active power output (P) does not
     change too fast when the frequency (f) is close to the nominal frequency (fn)
@@ -512,6 +524,7 @@ def guideLFSMRamp(Pref, Pn, Pavail, Ts, f, fTdLpf, P, DK, FSM, s_fsm, db):
         FSM  [True, False] -- if True, the function will use the FSM droop and deadband
         s_fsm in [%] -- the FSM droop in [%]
         db in [Hz] -- the FSM deadband in [Hz]
+        Pmin in [pu] -- minimum active power on the Pn base
         
     Returns:
         P in [pu] -- the new value of P after ensuring the ramping rate is not too high
@@ -558,7 +571,7 @@ def guideLFSMRamp(Pref, Pn, Pavail, Ts, f, fTdLpf, P, DK, FSM, s_fsm, db):
                 P_array[k] = P_array[k-1]
             Pref = P_array[k] # The new reference is the current P value
         elif UPPER:   # LFSM active
-            P_array[k] = guideLFSM(Pref=Pref, f=fTdLpf_array[k-1], Pavail=Pavail_array[k], DK=DK, FSM=FSM, s_fsm=s_fsm, db=db)
+            P_array[k] = guideLFSM(Pref=Pref, f=fTdLpf_array[k-1], Pavail=Pavail_array[k], DK=DK, FSM=FSM, s_fsm=s_fsm, db=db, Pmin=Pmin)
         else: # Trapped inbetween hystersis band
             print('How the hell did we end up trapped in the hysteresis loop!!')
             sys.exit(1)
@@ -569,7 +582,7 @@ def guideLFSMRamp(Pref, Pn, Pavail, Ts, f, fTdLpf, P, DK, FSM, s_fsm, db):
         return P_array
 
 
-def guideLFSM(Pref, f, Pavail=1.0, DK=1, FSM=False, s_fsm=10, db=0):
+def guideLFSM(Pref, f, Pavail=1.0, DK=1, FSM=False, s_fsm=10, db=0, Pmin=0.0):
     '''
     This function calculates the new value of P given the
     frequency f, according to RfG (EU) 2016/631, 13.2 (a-d) and NC 2025
@@ -583,6 +596,7 @@ def guideLFSM(Pref, f, Pavail=1.0, DK=1, FSM=False, s_fsm=10, db=0):
         FSM in [True, False] -- if True, the function will use the FSM droop and deadband
         s_fsm in [%] -- the FSM droop in [%]
         db in [Hz] -- the FSM deadband in [Hz]
+        Pmin in [pu] -- minimum active power on the Pn base
 
         If f > fn (50Hz),
             the output will be the LFSM-O value
@@ -617,8 +631,8 @@ def guideLFSM(Pref, f, Pavail=1.0, DK=1, FSM=False, s_fsm=10, db=0):
         
     if Pnew >= Pavail:
         Pnew = Pavail  # Limit Active Power to Pavail
-    elif Pnew <= 0.0:
-        Pnew = 0.0  # Limit Active Power to 0.0 pu
+    elif Pnew <= Pmin:
+        Pnew = Pmin
 
     return Pnew
 
