@@ -41,7 +41,7 @@ from configparser import ConfigParser
 
 config = ConfigParser()
 
-config.read('config.ini')
+config.read('config.ini', encoding='utf-8-sig')
 
 sheetPath = config.get('General', 'Casesheet path', fallback='testcases.xlsx').strip()
 exportPath = config.get('General', 'Export folder', fallback='export').strip()
