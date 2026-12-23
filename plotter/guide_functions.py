@@ -548,13 +548,26 @@ def guideLFSMRamp(Pref, Pn, Pavail, Ts, f, fTdLpf, P, DK, FSM, s_fsm, db, Pmin=0
     f_array = np.array(f, dtype=float)
     fTdLpf_array = np.array(fTdLpf, dtype=float)
     
-    Pref=Pref_array[0]
+    Pref = Pref_array[0]
+    lastLfsmPref = Pref
+    recovering = False
     for k in range(1, len(P)):
+        filteredFrequency = fTdLpf_array[k-1]
+        if np.abs(filteredFrequency - fn) < fLower:
+            recovering = False
         # Activate active power ramping if the frequency is close to the nominal frequency
         if np.abs(f_array[k] - fn) > fUpper:
+            if LOWER:
+                # A rebound while the delayed frequency still reflects the previous
+                # event must not apply that event to the already-modified power.
+                if recovering:
+                    Pref = lastLfsmPref
+                lastLfsmPref = Pref
             UPPER = True
             LOWER = False
         elif np.abs(f_array[k] - fn) < fLower:
+            if UPPER:
+                recovering = True
             LOWER = True
             UPPER = False
         if LOWER:    # Ramping active
