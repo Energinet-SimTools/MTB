@@ -94,7 +94,7 @@ def connectPF() -> Tuple[pf.Application, pf.IntPrj, pf.ComPython, int]:
 
   version : str = pf.__version__
   pfVersion = 2000 + int(version.split('.')[0])
-  app.PrintInfo(f'Powerfactory version registred: {pfVersion}')
+  app.PrintInfo(f'Powerfactory version registered: {pfVersion}')
 
   project : Optional[pf.IntPrj] = app.GetActiveProject() #type: ignore
 
@@ -389,6 +389,7 @@ def addCustomSubscribers(thisScript : pf.ComPython, channels : List[si.Channel])
           chnl.addPFsub(obj, attrib)
 
 def main():
+  start_time = time.time()
   if not os.path.isfile(sheetPath):
     raise RuntimeError(f'Casesheet file not found: {sheetPath} (resolved to {os.path.abspath(sheetPath)}). Check the [General] Casesheet path setting in config.ini.')
 
@@ -563,6 +564,14 @@ def main():
   assert isinstance(postBackup, int)
   if postBackup > 0:
     project.CreateVersion(f'POST_MTB_{datetime.now().strftime(r"%d%m%Y%H%M%S")}')
+
+  # Print total elapsed time
+  end_time = time.time()
+  elapsed_time = end_time - start_time
+  mm, ss = divmod(elapsed_time, 60)
+  hh, mm = divmod(mm, 60)
+
+  app.PrintInfo(f"Script executed in {hh:02n}:{mm:02n}:{ss:06.3f} ")
 
 if __name__ == "__main__":
   main()

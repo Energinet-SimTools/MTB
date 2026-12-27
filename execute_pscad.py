@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import sys
 
+import time
+
 try:
     LOG_FILE = open('execute_pscad.log', 'w')
 except:
@@ -322,6 +324,7 @@ def writeCaseRankTaskIdCSV(emtCases):
     df.to_csv('caseRankTaskID.csv', index=False)
     
 def main():
+    start_time = time.time()
     print()
     print('execute_pscad.py started at:', datetime.now().strftime('%Y-%m-%d %H:%M:%S'), '\n')
     
@@ -436,6 +439,14 @@ def main():
     
     if runningAsEternalClient:
         exitPSCAD(pscad)
+
+    # Print total elapsed time
+    end_time = time.time()
+    elapsed_time = end_time - start_time
+    mm, ss = divmod(elapsed_time, 60)
+    hh, mm = divmod(mm, 60)
+
+    print(f"Script executed in {hh:02n}:{mm:02n}:{ss:06.3f} ")
 
 if __name__ == '__main__':
     main()
