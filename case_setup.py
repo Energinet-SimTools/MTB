@@ -2,7 +2,7 @@
 Contains the specific setup for the testbench. Connecting the waveforms to the PSCAD and PowerFactory interfaces.
 '''
 from __future__ import annotations 
-from typing import Union, Tuple, List, Optional, FrozenSet
+from typing import Union, Tuple, List, Optional
 import pandas as pd
 import sim_interface as si
 from math import isfinite, isnan, sqrt
@@ -196,8 +196,7 @@ class Case:
             else:
                 break
 
-def setup(casesheetPath : str, pscad : bool, pfEncapsulation : Optional[si.PFinterface],
-          missing_pf_sips_signals: FrozenSet[str] = frozenset()) -> Tuple[PlantSettings, List[si.Channel], List[Case], int, List[Case]]:
+def setup(casesheetPath : str, pscad : bool, pfEncapsulation : Optional[si.PFinterface]) -> Tuple[PlantSettings, List[si.Channel], List[Case], int, List[Case]]:
     '''
     Sets up the simulation channels and cases from the given casesheet. Returns plant settings, channels, cases, max rank and emtCases.
     '''
@@ -320,16 +319,12 @@ def setup(casesheetPath : str, pscad : bool, pfEncapsulation : Optional[si.PFint
     mtb_s_mtrfrgnd.addPFsub_S0('initializer_script.ComDpl', 'IntExpr:14') #MtrfrGnd0
     # TODO: Add MtrfrGnd0 to the initializer_qdsl
     
-    has_sips_g = 'mtb_s_sips_g.ElmDsl' not in missing_pf_sips_signals
-    has_sips_d = 'mtb_s_sips_d.ElmDsl' not in missing_pf_sips_signals
-    mtb_s_sips_g = signal('mtb_s_sips_g', defaultConnection=has_sips_g)
-    if has_sips_g:
-        mtb_s_sips_g.addPFsub_S0('initializer_script.ComDpl', 'IntExpr:25') #Signal_sips_g_t0
+    mtb_s_sips_g = signal('mtb_s_sips_g')
+    mtb_s_sips_g.addPFsub_S0('initializer_script.ComDpl', 'IntExpr:25') #Signal_sips_g_t0
     # TODO: Add mtb_s_sips_g to the initializer_qdsl
 
-    mtb_s_sips_d = signal('mtb_s_sips_d', defaultConnection=has_sips_d)
-    if has_sips_d:
-        mtb_s_sips_d.addPFsub_S0('initializer_script.ComDpl', 'IntExpr:26') #Signal_sips_d_t0
+    mtb_s_sips_d = signal('mtb_s_sips_d')
+    mtb_s_sips_d.addPFsub_S0('initializer_script.ComDpl', 'IntExpr:26') #Signal_sips_d_t0
     # TODO: Add mtb_s_sips to the initializer_qdsl
     
     mtb_t_qmode = signal('mtb_t_qmode')
@@ -445,10 +440,8 @@ def setup(casesheetPath : str, pscad : bool, pfEncapsulation : Optional[si.PFint
     ldf_t_refOOS.addPFsub_S0('mtb_t_qmode.ElmDsl', 'outserv')
     ldf_t_refOOS.addPFsub_S0('mtb_t_pmode.ElmDsl', 'outserv')
     ldf_t_refOOS.addPFsub_S0('mtb_s_mtrfrgnd.ElmDsl', 'outserv')
-    if has_sips_g:
-        ldf_t_refOOS.addPFsub_S0('mtb_s_sips_g.ElmDsl', 'outserv')
-    if has_sips_d:
-        ldf_t_refOOS.addPFsub_S0('mtb_s_sips_d.ElmDsl', 'outserv')
+    ldf_t_refOOS.addPFsub_S0('mtb_s_sips_g.ElmDsl', 'outserv')
+    ldf_t_refOOS.addPFsub_S0('mtb_s_sips_d.ElmDsl', 'outserv')
     ldf_t_refOOS.addPFsub_S0('mtb_s_1.ElmDsl', 'outserv')
     ldf_t_refOOS.addPFsub_S0('mtb_s_2.ElmDsl', 'outserv')
     ldf_t_refOOS.addPFsub_S0('mtb_s_3.ElmDsl', 'outserv')

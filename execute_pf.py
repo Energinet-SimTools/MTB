@@ -24,7 +24,7 @@ createCaseFolder = config.getboolean('PowerFactory', 'create_case_folder', fallb
 import sys
 sys.path.append(pythonPath)
 
-from typing import AbstractSet, Callable, Optional, Tuple, List, Union
+from typing import Optional, Tuple, List, Union
 if getattr(sys, 'gettrace', None) is not None:
   sys.path.append('C:\\Program Files\\DIgSILENT\\PowerFactory 2025 SP4\\Python\\3.11')
 import powerfactory as pf #type: ignore
@@ -38,28 +38,6 @@ import warnings
 
 # To suppress openpyxl warning messages
 warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")      
-
-SIPS_OBJECTS = {
-  'SIPS Generation': ('mtb_s_sips_g.ElmDsl', 'mtb_sips_decoder_g.ElmDsl'),
-  'SIPS Demand': ('mtb_s_sips_d.ElmDsl', 'mtb_sips_decoder_d.ElmDsl'),
-}
-
-def filterUnsupportedSipsCases(cases: List[cs.Case], missing: AbstractSet[str],
-                               report: Callable[[str], None]) -> List[cs.Case]:
-  selected = []
-  for case in cases:
-    required = {
-      obj for event, _, _, _ in case.Events
-      for obj in SIPS_OBJECTS.get(event, ())
-      if obj in missing
-    }
-    if case.RMS and required:
-      report(f'Skipping PowerFactory case {case.rank} ({case.Name}): missing SIPS objects: {", ".join(sorted(required))}.')
-    else:
-      selected.append(case)
-  if any(case.RMS for case in cases) and not any(case.RMS for case in selected):
-    raise RuntimeError('No PowerFactory cases can run: all selected RMS cases require missing SIPS objects.')
-  return selected
 
 def script_GetExtObj(script : pf.ComPython, name : str) -> Optional[pf.DataObject]:
   '''
@@ -156,8 +134,7 @@ def getOrCreateFolder(parent : pf.DataObject, name : str) -> pf.DataObject:
   assert folder is not None
   return folder
 
-def setupResFiles(app : pf.Application, script : pf.ComPython, root : pf.DataObject,
-                  missing_sips_objects: AbstractSet[str] = frozenset()):
+def setupResFiles(app : pf.Application, script : pf.ComPython, root : pf.DataObject):
   '''
   Setup the result files for the studycase.
   '''
@@ -217,21 +194,32 @@ def setupResFiles(app : pf.Application, script : pf.ComPython, root : pf.DataObj
 
   for signal in signals:
     signalObj = root.SearchObject(signal)
-    if signalObj is None:
-      if signal in missing_sips_objects and signal in (SIPS_OBJECTS['SIPS Generation'][0], SIPS_OBJECTS['SIPS Demand'][0]):
-        continue
-      raise RuntimeError(f'Object "{signal}" not found while setting up results.')
+    assert signalObj is not None
     elmRes.AddVariable(signalObj, 's:yo')
     
-  for decoder in (SIPS_OBJECTS['SIPS Generation'][1], SIPS_OBJECTS['SIPS Demand'][1]):
-    decoderObj = root.SearchObject(decoder)
-    if decoderObj is None:
-      if decoder in missing_sips_objects:
-        continue
-      raise RuntimeError(f'Object "{decoder}" not found while setting up results.')
-    elmRes.AddVariable(decoderObj, 's:mtb_s_sips')
-    for step in range(1, 8):
-      elmRes.AddVariable(decoderObj, f's:sips_step_{step}')
+  SIPSgObj = root.SearchObject('mtb_sips_decoder_g.ElmDsl')
+  assert SIPSgObj is not None
+  elmRes.AddVariable(SIPSgObj, 's:mtb_s_sips')
+  #elmRes.AddVariable(SIPSgObj, 's:sips_arm') #sips_arm is not used in the current version of the MTB
+  elmRes.AddVariable(SIPSgObj, 's:sips_step_1')
+  elmRes.AddVariable(SIPSgObj, 's:sips_step_2')
+  elmRes.AddVariable(SIPSgObj, 's:sips_step_3')
+  elmRes.AddVariable(SIPSgObj, 's:sips_step_4')
+  elmRes.AddVariable(SIPSgObj, 's:sips_step_5')
+  elmRes.AddVariable(SIPSgObj, 's:sips_step_6')
+  elmRes.AddVariable(SIPSgObj, 's:sips_step_7')
+
+  SIPSdObj = root.SearchObject('mtb_sips_decoder_d.ElmDsl')
+  assert SIPSdObj is not None
+  elmRes.AddVariable(SIPSdObj, 's:mtb_s_sips')
+  #elmRes.AddVariable(SIPSdObj, 's:sips_arm') #sips_arm is not used in the current version of the MTB
+  elmRes.AddVariable(SIPSdObj, 's:sips_step_1')
+  elmRes.AddVariable(SIPSdObj, 's:sips_step_2')
+  elmRes.AddVariable(SIPSdObj, 's:sips_step_3')
+  elmRes.AddVariable(SIPSdObj, 's:sips_step_4')
+  elmRes.AddVariable(SIPSdObj, 's:sips_step_5')
+  elmRes.AddVariable(SIPSdObj, 's:sips_step_6')
+  elmRes.AddVariable(SIPSdObj, 's:sips_step_7')
 
   # Include measurement objects and set alias
   for i in range(1, 100):
@@ -448,23 +436,11 @@ def main():
   # Find root object
   root = thisScript.GetParent()
 
-  missingSipsObjects = {
-    name for objects in SIPS_OBJECTS.values() for name in objects
-    if root.SearchObject(name) is None
-  }
-
   # Read and setup cases from sheet
   pfInterface = si.PFencapsulation(app, root)
   plantSettings, channels, cases, maxRank, ___ = cs.setup(casesheetPath = sheetPath, 
                                                      pscad = False,
-                                                     pfEncapsulation = pfInterface,
-                                                     missing_pf_sips_signals = frozenset(missingSipsObjects))
-
-  onlySetup = script_GetInt(thisScript, 'Only_setup')
-  assert isinstance(onlySetup, int)
-  if onlySetup > 0:
-    cases = list(filter(lambda x : x.rank == onlySetup, cases))
-  cases = filterUnsupportedSipsCases(cases, missingSipsObjects, app.PrintWarn)
+                                                     pfEncapsulation = pfInterface)
 
   if createCaseFolder:
     caseFolderName = f'MTB_{plantSettings.Casegroup}'
@@ -499,6 +475,13 @@ def main():
   studycases : List[pf.IntCase] = []
 
   currentStudyCase.Deactivate() 
+
+  # Filter cases if Only_setup > 0
+  onlySetup = script_GetInt(thisScript, 'Only_setup')
+  assert isinstance(onlySetup, int)
+
+  if onlySetup > 0:
+    cases = list(filter(lambda x : x.rank == onlySetup, cases))
 
   app.EchoOff()
   for case in cases:
@@ -553,7 +536,7 @@ def main():
       taskAuto.AppendCommand(inc, -1) 
       taskAuto.AppendCommand(sim, -1) 
       taskAuto.AppendCommand(comRes, -1)
-      setupResFiles(app, thisScript, root, missingSipsObjects)
+      setupResFiles(app, thisScript, root)
       app.WriteChangesToDb()
       setupExport(app, exportName)
       app.WriteChangesToDb()
